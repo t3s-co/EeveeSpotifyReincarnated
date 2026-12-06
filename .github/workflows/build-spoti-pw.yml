@@ -88,49 +88,66 @@ jobs:
           path: ${{ env.DEB_PATH }}
           if-no-files-found: error
 
-      # ─── Download Spotify IPA from spoti.pw ──────────────────────────
+      # ─── Download Spotify IPA from spoti.pw / chroma.pw ────────────────────
 
-      - name: Find spoti.pw download URL
+      - name: Find spoti.pw/chroma.pw download URL
         id: spotipw
         run: |
           VERSION="${{ inputs.spotify_version }}"
-          echo "Fetching spoti.pw page for version $VERSION..."
+          echo "Fetching download URL for version $VERSION..."
 
-          # spoti.pw uses a simple pattern: https://spoti.pw/download/spotify-{version}.ipa
-          # But we need to handle redirects and find the actual download URL
+          # Try multiple known URL patterns
+          # spoti.pw and chroma.pw are mirrors - try both
+          BASE_URLS=("https://spoti.pw" "https://chroma.pw")
+          IPA_URL=""
 
-          # Try the direct download URL pattern
-          BASE_URL="https://spoti.pw"
-          DOWNLOAD_URL="${BASE_URL}/download/spotify-${VERSION}.ipa"
+          for BASE in "${BASE_URLS[@]}"; do
+            # Pattern 1: direct download
+            DOWNLOAD_URL="${BASE}/download/spotify-${VERSION}.ipa"
+            echo "Trying: $DOWNLOAD_URL"
+            FINAL_URL=$(curl -Ls -o /dev/null -w "%{url_effective}" "$DOWNLOAD_URL" 2>/dev/null || true)
 
-          # Follow redirects to get final URL
-          FINAL_URL=$(curl -Ls -o /dev/null -w "%{url_effective}" "$DOWNLOAD_URL" || true)
+            if [[ "$FINAL_URL" == *.ipa ]]; then
+              # Verify it's actually downloadable
+              HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$FINAL_URL" 2>/dev/null || echo "000")
+              if [[ "$HTTP_CODE" == "200" ]]; then
+                echo "Found working IPA URL: $FINAL_URL"
+                IPA_URL="$FINAL_URL"
+                break
+              else
+                echo "  -> HTTP $HTTP_CODE (not found)"
+              fi
+            fi
 
-          if [[ "$FINAL_URL" == *.ipa ]]; then
-            echo "Found direct IPA URL: $FINAL_URL"
-            echo "ipa_url=$FINAL_URL" >> "$GITHUB_OUTPUT"
-          else
-            # Try to scrape the page for download links
-            PAGE_URL="${BASE_URL}/spotify-${VERSION}"
+            # Pattern 2: version page with build number
+            PAGE_URL="${BASE}/spotify-${VERSION}"
             echo "Trying page: $PAGE_URL"
-            HTML=$(curl -Ls "$PAGE_URL" || true)
+            HTML=$(curl -Ls "$PAGE_URL" 2>/dev/null || true)
 
             # Look for download links in the HTML
-            # spoti.pw typically has links like /download/spotify-{version}-{build}.ipa
             IPA_LINK=$(echo "$HTML" | grep -oE 'href="(/download/spotify-[^"]+\.ipa)"' | head -1 | sed 's/href="//;s/"//')
 
             if [[ -n "$IPA_LINK" ]]; then
-              FINAL_URL="${BASE_URL}${IPA_LINK}"
-              echo "Found IPA link on page: $FINAL_URL"
-              echo "ipa_url=$FINAL_URL" >> "$GITHUB_OUTPUT"
-            else
-              # Try alternative: check if there's a JSON API or releases page
-              echo "::warning::Could not find direct download link for version $VERSION"
-              echo "ipa_url=" >> "$GITHUB_OUTPUT"
+              FINAL_URL="${BASE}${IPA_LINK}"
+              HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$FINAL_URL" 2>/dev/null || echo "000")
+              if [[ "$HTTP_CODE" == "200" ]]; then
+                echo "Found IPA link on page: $FINAL_URL"
+                IPA_URL="$FINAL_URL"
+                break
+              else
+                echo "  -> HTTP $HTTP_CODE (not found)"
+              fi
             fi
+          done
+
+          if [[ -n "$IPA_URL" ]]; then
+            echo "ipa_url=$IPA_URL" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Could not find working download URL for version $VERSION on spoti.pw or chroma.pw"
+            echo "ipa_url=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download Spotify IPA from spoti.pw
+      - name: Download Spotify IPA
         if: ${{ steps.spotipw.outputs.ipa_url != '' }}
         run: |
           IPA_URL="${{ steps.spotipw.outputs.ipa_url }}"
@@ -152,11 +169,11 @@ jobs:
           echo "Downloaded Spotify version: $SPOT_VERSION"
           echo "spot_version=$SPOT_VERSION" >> "$GITHUB_ENV"
 
-      - name: Skip IPA injection (no valid spoti.pw URL)
+      - name: Skip IPA injection (no valid download URL)
         if: ${{ steps.spotipw.outputs.ipa_url == '' }}
         run: |
-          echo "::warning::No valid spoti.pw download URL found for version ${{ inputs.spotify_version }}"
-          echo "Please check if the version exists on spoti.pw or provide a manual IPA URL"
+          echo "::warning::No valid download URL found for version ${{ inputs.spotify_version }}"
+          echo "Please check if the version exists on spoti.pw or chroma.pw"
           exit 1
 
       # ─── Inject deb + framework into IPA ─────────────────────────────
@@ -271,4 +288,4 @@ jobs:
           echo "- **Spotify version:** ${{ env.spot_version }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **EeveeSpotify version:** $(grep -E '^Version:' control | awk '{print $2}')" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Scheme:** ${{ inputs.scheme }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Output:** $(basename "$OUT_IPA")" >> "$GITHUB_STEP_SUMMARY""# Workflow trigger" 
+          echo "- **Output:** $(basename "$OUT_IPA")" >> "$GITHUB_STEP_SUMMARY"
