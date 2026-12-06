@@ -271,4 +271,4 @@ jobs:
           echo "- **Spotify version:** ${{ env.spot_version }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **EeveeSpotify version:** $(grep -E '^Version:' control | awk '{print $2}')" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Scheme:** ${{ inputs.scheme }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Output:** $(basename "$OUT_IPA")" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Output:** $(basename "$OUT_IPA")" >> "$GITHUB_STEP_SUMMARY""# Workflow trigger" 
