@@ -1,10 +1,10 @@
-name: Build IPA from spoti.pw IPA
+name: Build IPA from Spotify IPA
 
 on:
   workflow_dispatch:
     inputs:
       spotify_version:
-        description: "Spotify version to download from spoti.pw (e.g. 9.2.4)"
+        description: "Spotify version (e.g. 9.2.4) - used for naming output"
         required: true
         default: "9.2.4"
       scheme:
@@ -24,6 +24,10 @@ on:
           - artifacts
           - filebin
           - both
+      ipa_url:
+        description: "Optional: Direct URL to a pre-downloaded Spotify IPA (skips spoti.pw/chroma.pw lookup)"
+        required: false
+        default: ""
 
 env:
   THEOS: ${{ github.workspace }}/theos
@@ -88,9 +92,10 @@ jobs:
           path: ${{ env.DEB_PATH }}
           if-no-files-found: error
 
-      # ─── Download Spotify IPA from spoti.pw / chroma.pw ────────────────────
+      # ─── Get Spotify IPA (from URL, or discover from spoti.pw/chroma.pw) ───
 
       - name: Find spoti.pw/chroma.pw download URL
+        if: ${{ inputs.ipa_url == '' }}
         id: spotipw
         run: |
           VERSION="${{ inputs.spotify_version }}"
@@ -147,10 +152,21 @@ jobs:
             echo "ipa_url=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download Spotify IPA
-        if: ${{ steps.spotipw.outputs.ipa_url != '' }}
+      - name: Use provided IPA URL
+        if: ${{ inputs.ipa_url != '' }}
+        id: custom_ipa
         run: |
-          IPA_URL="${{ steps.spotipw.outputs.ipa_url }}"
+          echo "Using provided IPA URL: ${{ inputs.ipa_url }}"
+          echo "ipa_url=${{ inputs.ipa_url }}" >> "$GITHUB_OUTPUT"
+
+      - name: Download Spotify IPA
+        if: ${{ (steps.spotipw.outputs.ipa_url != '' && inputs.ipa_url == '') || (steps.custom_ipa.outputs.ipa_url != '' && inputs.ipa_url != '') }}
+        run: |
+          if [[ "${{ inputs.ipa_url }}" != "" ]]; then
+            IPA_URL="${{ inputs.ipa_url }}"
+          else
+            IPA_URL="${{ steps.spotipw.outputs.ipa_url }}"
+          fi
           echo "Downloading from: $IPA_URL"
 
           wget --progress=bar:force:noscroll "$IPA_URL" -O "${{ github.workspace }}/spotify.ipa"
@@ -170,10 +186,10 @@ jobs:
           echo "spot_version=$SPOT_VERSION" >> "$GITHUB_ENV"
 
       - name: Skip IPA injection (no valid download URL)
-        if: ${{ steps.spotipw.outputs.ipa_url == '' }}
+        if: ${{ steps.spotipw.outputs.ipa_url == '' && inputs.ipa_url == '' }}
         run: |
           echo "::warning::No valid download URL found for version ${{ inputs.spotify_version }}"
-          echo "Please check if the version exists on spoti.pw or chroma.pw"
+          echo "Please check if the version exists on spoti.pw or chroma.pw, or provide a custom IPA URL"
           exit 1
 
       # ─── Inject deb + framework into IPA ─────────────────────────────
